@@ -1,0 +1,56 @@
+name: Prepare Onco audio and publish
+on:
+  workflow_dispatch:
+    inputs:
+      source_repo:
+        description: Existing repository containing audio/1.mp3 through audio/1000.mp3
+        default: rubamah/MTTO-announcer
+        required: true
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: onco-pages
+  cancel-in-progress: false
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy existing ticket audio (read only)
+        env:
+          SOURCE_REPO: ${{ inputs.source_repo }}
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse "https://github.com/${SOURCE_REPO}.git" /tmp/source-audio
+          git -C /tmp/source-audio sparse-checkout set audio
+          mkdir -p audio
+          for n in $(seq 1 1000); do
+            test -s "/tmp/source-audio/audio/$n.mp3" || { echo "Missing $n.mp3 in source repository"; exit 1; }
+            cp "/tmp/source-audio/audio/$n.mp3" "audio/$n.mp3"
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Generate one counter recording
+        run: |
+          pip install edge-tts
+          edge-tts --voice ar-SA-HamedNeural --rate=-5% --text 'الرَّجاءُ التَّوَجُّهُ إِلَى شُبَّاكِ الصَّيْدَلِيَّةِ.' --write-media audio/counter.mp3
+          test -s audio/counter.mp3
+      - name: Save independent audio copy
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add audio/
+          git diff --cached --quiet || (git commit -m 'Prepare independent Onco audio' && git push)
+      - name: Prepare static site
+        run: |
+          mkdir -p /tmp/onco-site
+          cp index.html /tmp/onco-site/
+          cp -r audio /tmp/onco-site/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/onco-site
+      - uses: actions/deploy-pages@v4
+        id: deployment
